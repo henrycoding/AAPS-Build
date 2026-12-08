@@ -1,6 +1,7 @@
 name: Probe release image ABI
 on: workflow_dispatch
-permissions: {}
+permissions:
+  contents: read
 jobs:
   check:
     strategy:
@@ -10,6 +11,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Boot stock Play image and check native ABI
         shell: bash
         env:
@@ -21,9 +25,12 @@ jobs:
           image="system-images;android-${API};google_apis_playstore;x86_64"
           sdk="${ANDROID_HOME}"
           yes | "${sdk}/cmdline-tools/latest/bin/sdkmanager" "${image}" emulator platform-tools > /tmp/sdk.log
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/probe-avds"
+          mkdir -p "$ANDROID_AVD_HOME"
+          trap 'tail -35 /tmp/emu.log || true' EXIT
           echo no | "${sdk}/cmdline-tools/latest/bin/avdmanager" create avd -n probe -k "${image}" --device pixel_2
           "${sdk}/platform-tools/adb" start-server
-          "${sdk}/emulator/emulator" -avd probe -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -feature -Vulkan -memory 4096 -cores 2 > /tmp/emu.log 2>&1 &
+          "${sdk}/emulator/emulator" -avd probe -port 5554 -camera-back none -camera-front none -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -feature -Vulkan -memory 4096 -cores 2 > /tmp/emu.log 2>&1 &
           adb="${sdk}/platform-tools/adb"
           timeout 360 bash -c 'until [[ "$("$1" shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == 1 ]]; do sleep 3; done' _ "$adb"
           "$adb" shell getprop ro.build.fingerprint
