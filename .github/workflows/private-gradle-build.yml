@@ -1023,7 +1023,7 @@ jobs:
           set -euo pipefail
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
           sudo chmod a+rw /dev/kvm
-          image="system-images;android-33;google_apis_playstore;x86_64"
+          image="system-images;android-34;google_apis_playstore;x86_64"
           rotation="${RUNNER_TEMP}/rotation"
           cleanup_upgrade() {
             local status=$?

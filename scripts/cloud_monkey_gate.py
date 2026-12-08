@@ -17,7 +17,7 @@ import time
 PACKAGE = "info.nightscout.androidaps"
 SERIAL = "emulator-5554"
 IMAGE = "system-images;android-30;google_apis_playstore;x86_64"
-ROTATION_IMAGE = "system-images;android-33;google_apis_playstore;x86_64"
+ROTATION_IMAGE = "system-images;android-34;google_apis_playstore;x86_64"
 REQUESTED_EVENTS = 1200
 MIN_DELIVERED_TOUCH_EVENTS = 1000
 EMULATOR_RAM_MB = 4096
@@ -313,7 +313,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdk", type=Path)
     parser.add_argument("--apk", type=Path, required=True)
-    parser.add_argument("--upgrade-from", type=Path, help="Test replacing a tang-signed installation on API 33")
+    parser.add_argument("--upgrade-from", type=Path, help="Test replacing a tang-signed installation on API 34")
     parser.add_argument("--result", type=Path, required=True)
     parser.add_argument("--verify-upload", action="store_true")
     parser.add_argument("--idle-resume-seconds", type=int, choices=(0, 330), default=0)
