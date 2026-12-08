@@ -980,13 +980,17 @@ jobs:
           logs="${RUNNER_TEMP}/cloud-monkey-private"
           mkdir -p "${logs}"
           checks() {
+            echo java-state > "${logs}/current-check.log"
             python3 third_party/protectPacker/guard-common/tests/inventory/run_state_tests.py \
               --java-home "${JAVA_HOME_17_X64}" --work-dir "${RUNNER_TEMP}/runtime-java-state"
+            echo native-publication > "${logs}/current-check.log"
             python3 third_party/protectPacker/guard-common/tests/inventory/run_publication_jni.py \
               --java-home "${JAVA_HOME_17_X64}" --work-dir "${RUNNER_TEMP}/runtime-native-publication" \
               --apk "app/${FLAVOR}/app-${FLAVOR}-release-protected.apk"
+            echo maps-scan > "${logs}/current-check.log"
             python3 third_party/protectPacker/guard-common/tests/maps-scan/run_tests.py
             if [[ "${FLAVOR}" == 'full' ]]; then
+              echo packer-tests > "${logs}/current-check.log"
               # Actual Release Manifest and protected shell now exist. Do not
               # replace these integration fixtures with stubs or rebuild them.
               (cd third_party/protectPacker && JAVA_HOME="${JAVA_HOME_17_X64}" \
@@ -1001,12 +1005,17 @@ jobs:
           set -e
           if [[ "${status}" -ne 0 ]]; then
             echo '{"status":"failed","reason":"runtime_regressions_failed"}' > "${RUNNER_TEMP}/monkey-result.json"
+            echo "Failed regression group: $(cat "${logs}/current-check.log")"
+            if [[ -f "${RUNNER_TEMP}/runtime-native-publication/final-apk-control.log" ]]; then
+              cp "${RUNNER_TEMP}/runtime-native-publication/final-apk-control.log" "${logs}/"
+            fi
             echo 'Protected runtime regressions failed; Monkey and Odoo are blocked. Diagnostics will be encrypted.'
             exit 1
           fi
           echo 'Protected runtime state, JNI, tamper and anti-debug regressions passed.' >> "${GITHUB_STEP_SUMMARY}"
 
-      - name: Verify tang to diabetes in-place upgrade
+      - name: Verify signing rotation in-place upgrade
+        id: upgrade
         timeout-minutes: 30
         shell: bash
         working-directory: private-source/${{ inputs.project_dir }}
@@ -1016,7 +1025,19 @@ jobs:
           sudo chmod a+rw /dev/kvm
           image="system-images;android-33;google_apis_playstore;x86_64"
           rotation="${RUNNER_TEMP}/rotation"
-          trap 'rm -rf "${rotation}"' EXIT
+          cleanup_upgrade() {
+            local status=$?
+            if [[ "${status}" -ne 0 ]]; then
+              local logs="${RUNNER_TEMP}/cloud-monkey-private"
+              mkdir -p "${logs}"
+              for log in "${rotation}"/sdk.log "${rotation}"/cloud-monkey-private/*.log; do
+                [[ ! -f "${log}" ]] || cp "${log}" "${logs}/upgrade-$(basename "${log}")"
+              done
+              [[ ! -f "${rotation}/result.json" ]] || cp "${rotation}/result.json" "${RUNNER_TEMP}/monkey-result.json"
+            fi
+            rm -rf "${rotation}"
+          }
+          trap cleanup_upgrade EXIT
           "${sdk}/cmdline-tools/latest/bin/sdkmanager" "${image}" "emulator" "platform-tools" > "${rotation}/sdk.log" 2>&1
           python3 "${GITHUB_WORKSPACE}/build-tools/scripts/cloud_monkey_gate.py" \
             --sdk "${sdk}" --upgrade-from "${rotation}/tang.apk" \
@@ -1061,7 +1082,7 @@ jobs:
           echo 'Cloud Monkey passed 1200 scheduled events, at least 1000 successful touch injections, and 330-second background/resume with the same PID: unauthenticated startup/UI smoke only; no logged-in or pump coverage.' >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Encrypt failed Monkey diagnostics for operator
-        if: ${{ !cancelled() && (steps.monkey.outcome == 'failure' || steps.security_regressions.outcome == 'failure') }}
+        if: ${{ !cancelled() && (steps.monkey.outcome == 'failure' || steps.security_regressions.outcome == 'failure' || steps.upgrade.outcome == 'failure') }}
         shell: bash
         working-directory: private-source/${{ inputs.project_dir }}
         run: |
@@ -1073,7 +1094,7 @@ jobs:
             --output "${RUNNER_TEMP}/monkey-diagnostics.cms"
 
       - name: Preserve encrypted failure diagnostics
-        if: ${{ !cancelled() && (steps.monkey.outcome == 'failure' || steps.security_regressions.outcome == 'failure') }}
+        if: ${{ !cancelled() && (steps.monkey.outcome == 'failure' || steps.security_regressions.outcome == 'failure' || steps.upgrade.outcome == 'failure') }}
         uses: actions/upload-artifact@v4
         with:
           name: encrypted-monkey-diagnostics
@@ -1212,7 +1233,7 @@ jobs:
           echo 'Cloud Monkey passed 1200 scheduled events, at least 1000 successful touch injections, and 330-second background/resume with the same PID: unauthenticated startup/UI smoke only; no logged-in or pump coverage.' >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Encrypt failed Monkey diagnostics for operator
-        if: ${{ !cancelled() && (steps.monkey.outcome == 'failure' || steps.security_regressions.outcome == 'failure') }}
+        if: ${{ !cancelled() && (steps.monkey.outcome == 'failure' || steps.security_regressions.outcome == 'failure' || steps.upgrade.outcome == 'failure') }}
         shell: bash
         working-directory: private-source/${{ inputs.project_dir }}
         run: |
@@ -1224,7 +1245,7 @@ jobs:
             --output "${RUNNER_TEMP}/monkey-diagnostics.cms"
 
       - name: Preserve encrypted failure diagnostics
-        if: ${{ !cancelled() && (steps.monkey.outcome == 'failure' || steps.security_regressions.outcome == 'failure') }}
+        if: ${{ !cancelled() && (steps.monkey.outcome == 'failure' || steps.security_regressions.outcome == 'failure' || steps.upgrade.outcome == 'failure') }}
         uses: actions/upload-artifact@v4
         with:
           name: encrypted-monkey-diagnostics
