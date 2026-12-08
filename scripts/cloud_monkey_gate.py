@@ -17,6 +17,7 @@ import time
 PACKAGE = "info.nightscout.androidaps"
 SERIAL = "emulator-5554"
 IMAGE = "system-images;android-30;google_apis_playstore;x86_64"
+ROTATION_IMAGE = "system-images;android-33;google_apis_playstore;x86_64"
 REQUESTED_EVENTS = 1200
 MIN_DELIVERED_TOUCH_EVENTS = 1000
 EMULATOR_RAM_MB = 4096
@@ -81,6 +82,8 @@ class CloudGate:
         self.sdk, self.apk, self.directory = sdk, apk, directory
         self.count, self.throttle = count, throttle
         self.idle_resume_seconds = idle_resume_seconds
+        self.image = IMAGE
+        self.upgrade_from = None
         self.adb = sdk / "platform-tools/adb"
         self.emulator = None
         self.collector = None
@@ -150,7 +153,7 @@ class CloudGate:
         # Generate/load host ADB identity before the secure Play image boots.
         self.command([self.adb, "start-server"], log="adb-server.log")
         self.command([self.sdk / "cmdline-tools/latest/bin/avdmanager", "create", "avd", "--force", "--name", "aaps-monkey",
-                      "--package", IMAGE, "--device", "pixel_2"], log="avd.log", data=b"no\n", timeout=90)
+                      "--package", self.image, "--device", "pixel_2"], log="avd.log", data=b"no\n", timeout=90)
         self.emulator = self.background([self.sdk / "emulator/emulator", "-avd", "aaps-monkey", "-port", "5554",
             "-no-window", "-no-audio", "-no-boot-anim", "-no-snapshot", "-gpu", "swiftshader_indirect",
             "-feature", "-Vulkan", "-memory", str(EMULATOR_RAM_MB), "-cores", "2", "-accel", "on", "-camera-back", "none", "-camera-front", "none"], "emulator.log")
@@ -200,7 +203,11 @@ class CloudGate:
         if "arm64-v8a" not in self.device("shell", "getprop", "ro.product.cpu.abilist"):
             raise GateFailure("emulator_has_no_arm64_translation")
         self.device("shell", "input", "keyevent", "82")
-        self.device("install", "-g", str(self.apk), timeout=120, log="install.log")
+        if self.upgrade_from:
+            self.device("install", "--no-incremental", str(self.upgrade_from), timeout=120, log="install-old.log")
+            self.device("install", "--no-incremental", "-r", "-g", str(self.apk), timeout=120, log="upgrade.log")
+        else:
+            self.device("install", "-g", str(self.apk), timeout=120, log="install.log")
         # Only this newly created virtual device's buffers are cleared.
         self.device("logcat", "-c")
         self.collector = self.background([self.adb, "-s", SERIAL, "logcat", "-b", "main,system,events,crash", "-v", "threadtime"], "logcat.log")
@@ -229,6 +236,9 @@ class CloudGate:
         time.sleep(10)
         if self.pid() != before:
             raise GateFailure("app_exited_or_restarted_during_startup")
+        if self.upgrade_from:
+            return {"status": "passed", "coverage": "in_place_upgrade_and_startup",
+                    "previous_apk_sha256": sha256(self.upgrade_from), "startup_ui_ready": True}
         # No keys, permission events, app switching, or arbitrary text input.
         args = [self.adb, "-s", SERIAL, "shell", "monkey", "-p", PACKAGE, "--throttle", str(self.throttle),
                 "--monitor-native-crashes", "--pct-touch", "75", "--pct-motion", "15", "--pct-pinchzoom", "10", "--pct-trackball", "0"]
@@ -303,6 +313,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdk", type=Path)
     parser.add_argument("--apk", type=Path, required=True)
+    parser.add_argument("--upgrade-from", type=Path, help="Test replacing a tang-signed installation on API 33")
     parser.add_argument("--result", type=Path, required=True)
     parser.add_argument("--verify-upload", action="store_true")
     parser.add_argument("--idle-resume-seconds", type=int, choices=(0, 330), default=0)
@@ -319,7 +330,10 @@ def main():
         directory = args.result.parent / "cloud-monkey-private"
         directory.mkdir(mode=0o700, exist_ok=True)  # May contain sealed-regression input logs; start() still requires a fresh AVD directory.
         gate = CloudGate(args.sdk, args.apk.resolve(), directory, idle_resume_seconds=args.idle_resume_seconds)
-        record = {"status": "failed", "apk_sha256": sha256(args.apk), "coverage": "unauthenticated_startup_ui", "system_image": IMAGE,
+        if args.upgrade_from:
+            gate.upgrade_from = args.upgrade_from.resolve(strict=True)
+            gate.image = ROTATION_IMAGE
+        record = {"status": "failed", "apk_sha256": sha256(args.apk), "coverage": "unauthenticated_startup_ui", "system_image": gate.image,
                   "emulator_ram_mb": EMULATOR_RAM_MB}
         try:
             gate.start()

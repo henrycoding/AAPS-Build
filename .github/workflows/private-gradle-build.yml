@@ -447,6 +447,10 @@ jobs:
             install_sdk_package "cmake;${project_cmake_version}"
           fi
 
+          if [[ ! -x "${sdk_root}/build-tools/36.0.0/apksigner" ]]; then
+            install_sdk_package "build-tools;36.0.0"
+          fi
+
           ndk_dir="${sdk_root}/ndk/${project_ndk_version}"
           if [[ ! -x "${ndk_dir}/ndk-build" ]]; then
             echo "NDK ${project_ndk_version} was not installed at ${ndk_dir}"
@@ -948,6 +952,23 @@ jobs:
           fi
           echo "Verified protected APK: ${apk_path}"
 
+      - name: Rotate protected APK signing certificate
+        shell: bash
+        working-directory: private-source/${{ inputs.project_dir }}
+        env:
+          TANG_STORE_PASSWORD: ${{ secrets.TANG_STORE_PASSWORD }}
+          TANG_KEY_ALIAS: ${{ secrets.TANG_KEY_ALIAS }}
+          TANG_KEY_PASSWORD: ${{ secrets.TANG_KEY_PASSWORD }}
+          DIABETES_STORE_PASSWORD: ${{ secrets.DIABETES_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          apk="app/${FLAVOR}/app-${FLAVOR}-release-protected.apk"
+          mkdir -m 700 "${RUNNER_TEMP}/rotation"
+          cp "${apk}" "${RUNNER_TEMP}/rotation/tang.apk"
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+          signer="${sdk}/build-tools/36.0.0/apksigner"
+          bash scripts/rotate-release-apk.sh "${apk}" "${signer}"
+
       - name: Verify protected runtime regressions
         id: security_regressions
         timeout-minutes: 15
@@ -984,6 +1005,23 @@ jobs:
             exit 1
           fi
           echo 'Protected runtime state, JNI, tamper and anti-debug regressions passed.' >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Verify tang to diabetes in-place upgrade
+        timeout-minutes: 30
+        shell: bash
+        working-directory: private-source/${{ inputs.project_dir }}
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+          sudo chmod a+rw /dev/kvm
+          image="system-images;android-33;google_apis_playstore;x86_64"
+          rotation="${RUNNER_TEMP}/rotation"
+          trap 'rm -rf "${rotation}"' EXIT
+          "${sdk}/cmdline-tools/latest/bin/sdkmanager" "${image}" "emulator" "platform-tools" > "${rotation}/sdk.log" 2>&1
+          python3 "${GITHUB_WORKSPACE}/build-tools/scripts/cloud_monkey_gate.py" \
+            --sdk "${sdk}" --upgrade-from "${rotation}/tang.apk" \
+            --apk "app/${FLAVOR}/app-${FLAVOR}-release-protected.apk" \
+            --result "${rotation}/result.json"
 
       - name: Prepare Google Play cloud emulator
         timeout-minutes: 12

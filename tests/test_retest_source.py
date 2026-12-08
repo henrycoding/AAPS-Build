@@ -15,13 +15,14 @@ class RetestTest(unittest.TestCase):
     def test_original_build_and_hash_must_prove_a_gate_only_failure(self):
         run = {'workflow_id': 306791256, 'conclusion': 'failure'}
         steps = {'Verify protected APK output': 'success', 'Monkey test exact protected APK in cloud': 'failure',
-                 'Verify protected runtime regressions': 'success',
+                 'Verify protected runtime regressions': 'success', 'Verify tang to diabetes in-place upgrade': 'success',
                  'Upload APK draft to Odoo AAPS update manager': 'skipped'}
         jobs = lambda s: [{'name': 'Build private Gradle project', 'steps': [{'name': k, 'conclusion': v} for k, v in s.items()]}]
         log = 'PRIVATE_REF: source\nFLAVOR: full\n{"apk_sha256": "expected", "status": "failed"}'
         retest.validate(run, jobs(steps), log, 'source', 'full', 'expected')
         for changes in ({'Verify protected APK output': 'failure'},
                         {'Verify protected runtime regressions': 'failure'},
+                        {'Verify tang to diabetes in-place upgrade': 'failure'},
                         {'Verify protected runtime regressions': 'skipped'},
                         {'Monkey test exact protected APK in cloud': 'skipped'},
                         {'Upload APK draft to Odoo AAPS update manager': 'success'}):
